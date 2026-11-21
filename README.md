@@ -25,8 +25,10 @@ Danach Claude Code neu starten und `/wrap` eingeben.
 7. Datei für offene Aufgaben
 8. Datei als Tool-/Skill-Register
 9. Zeile „Autonom abgelegt" im Bericht (Transparenz, was Claude ungefragt geschrieben hat)
-10. Berichtslänge kurz/ausführlich
-11. Installationsort: global oder nur aktuelles Projekt
+10. Arbeitet Codex (OpenAI) mit? Dann erfasst /wrap auch dessen Sitzungen aus `~/.codex/sessions` (ohne Doppelungen mit Aufträgen aus der Konversation)
+11. Startet Claude Subsessions (`start_session` in Claude Desktop)? Dann liest /wrap deren Berichte, stößt ein fehlendes /wrap an und verweist im Tagesnotiz-Block nur auf sie
+12. Berichtslänge kurz/ausführlich
+13. Installationsort: global oder nur aktuelles Projekt
 
 Bestehende `wrap.md` wird nur nach Rückfrage überschrieben (Backup als `.bak`).
 Neu einrichten: `./install.sh` einfach nochmal ausführen.

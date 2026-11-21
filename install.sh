@@ -13,29 +13,31 @@ yn() { local a; read -r -p "$1 [${2}]: " a || a=""; a="${a:-$2}"; [[ "$a" =~ ^([
 echo "== /wrap einrichten — ein paar Fragen, dann ist es auf dich zugeschnitten =="
 echo
 
-echo "1/9  Wer bist du?"
+echo "1/11  Wer bist du?"
 ask NAME "     Wie soll Claude dich nennen" "Du"
-echo "2/9  Sprache des Abschlussberichts"
+echo "2/11  Sprache des Abschlussberichts"
 ask LANG_ "     (z. B. Deutsch, English)" "Deutsch"
 
-echo "3/9  Wohin soll Claude Erkenntnisse sichern?"
+echo "3/11  Wohin soll Claude Erkenntnisse sichern?"
 echo "     1) Notiz-Ordner (Obsidian-Vault oder beliebiger Markdown-Ordner)"
 echo "     2) Nirgends — nur Bericht im Chat"
 ask MODE "     Auswahl" "1"
 NOTES=""; DAILY=""; DAILYDIR=""; PROFILES=""; TASKS=""; TOOLS=""
 if [ "$MODE" = "1" ]; then
-  ask NOTES "4/9  Pfad zum Notiz-Ordner (absolut)" "$HOME/Notizen"
+  ask NOTES "4/11  Pfad zum Notiz-Ordner (absolut)" "$HOME/Notizen"
   [ -d "$NOTES" ] || echo "     Hinweis: $NOTES existiert noch nicht — wird von Claude bei Bedarf angelegt."
-  if yn "5/9  Tagesnotiz (Logbuch) pro Session schreiben?" "j"; then
+  if yn "5/11  Tagesnotiz (Logbuch) pro Session schreiben?" "j"; then
     DAILY=1; ask DAILYDIR "     Unterordner dafür" "Daily Notes"
   fi
-  echo "6/9  Profil-/Kontext-Dateien, die Claude auf Updates prüfen soll"
+  echo "6/11  Profil-/Kontext-Dateien, die Claude auf Updates prüfen soll"
   echo "     (z. B. 'Über mich.md', 'Schreibstil.md' — relativ zum Notiz-Ordner, kommagetrennt, leer = keine)"
   ask PROFILES "     Dateien" ""
-  ask TASKS "7/9  Datei für offene Aufgaben (relativ, leer = keine)" "Offene Aufgaben.md"
-  ask TOOLS "8/9  Datei als Register für neue Tools/Skills (relativ, leer = keine)" ""
+  ask TASKS "7/11  Datei für offene Aufgaben (relativ, leer = keine)" "Offene Aufgaben.md"
+  ask TOOLS "8/11  Datei als Register für neue Tools/Skills (relativ, leer = keine)" ""
 fi
-yn "9/9  Zeile 'Autonom abgelegt' im Bericht (zeigt, was Claude ungefragt geschrieben hat)?" "j" && TRANSP=1 || TRANSP=""
+yn "9/11  Zeile 'Autonom abgelegt' im Bericht (zeigt, was Claude ungefragt geschrieben hat)?" "j" && TRANSP=1 || TRANSP=""
+yn "10/11 Arbeitet Codex (OpenAI) mit? Dann erfasst /wrap auch seine Sitzungen aus ~/.codex/sessions" "n" && CODEX=1 || CODEX=""
+yn "11/11 Startet Claude Subsessions (start_session in Claude Desktop)? Dann bindet /wrap deren Stand ein" "n" && SUBS=1 || SUBS=""
 echo
 echo "Berichtslänge: 1) kurz  2) ausführlich"
 ask LEN "     Auswahl" "1"
@@ -69,6 +71,49 @@ Lies die Konversation vollständig und extrahiere:
 3. **Offene Aufgaben**, die weitergeführt werden müssen
 HEAD
 
+[ -n "$CODEX" ] && cat <<'CODEX'
+
+## Schritt 1b — Codex-Arbeit erfassen
+
+Codex (OpenAI) arbeitet mit; seine Sitzungen liegen unter `~/.codex/sessions/JJJJ/MM/TT/*.jsonl`. Lies die Sitzungen von heute und gestern (Zeiten in UTC, nur aus dem Zeitraum dieser Session):
+
+```bash
+python3 -I - <<'EOF'
+import json,glob,os,datetime
+heute=datetime.date.today()
+for t in (heute-datetime.timedelta(days=1),heute):
+    for f in sorted(glob.glob(os.path.expanduser(f"~/.codex/sessions/{t:%Y/%m/%d}/*.jsonl"))):
+        meta=auftrag=ergebnis=""
+        for l in open(f):
+            d=json.loads(l); p=d.get("payload",{})
+            if d.get("type")=="session_meta": meta=f'{p.get("timestamp","")[:16]} {p.get("originator","")} cwd={p.get("cwd","")}'
+            elif d.get("type")=="response_item" and p.get("type")=="message" and p.get("role")=="user":
+                auftrag="".join(c.get("text","") for c in p.get("content",[]))
+            elif p.get("type")=="task_complete": ergebnis=p.get("last_agent_message") or ""
+        print("-",meta,"\n  Auftrag:",auftrag[:300].replace("\n"," "),"\n  Ergebnis:",ergebnis[:600].replace("\n"," "))
+EOF
+```
+
+- Aufträge, die du selbst in dieser Konversation an Codex gegeben hast, **nicht doppelt** erfassen; nur ihr Ergebnis fließt in Schritt 1 ein.
+- Direkt vom Nutzer geführte Codex-Sitzungen wie eigene Arbeit behandeln: Erkenntnisse, Entscheidungen, Offenes, geänderte Branches.
+- Codex-Läufe, die eine **Subsession** gestartet hat (`cwd` = deren Worktree), gehören in das /wrap dieser Subsession; hier nur erfassen, wenn sie kein eigenes /wrap hat.
+- Nichts gefunden → „Codex: nichts Neues“.
+CODEX
+
+[ -n "$SUBS" ] && cat <<'SUBS'
+
+## Schritt 1c — Subsessions erfassen
+
+Subsessions, die diese Session mit `start_session` gestartet hat, arbeiten außerhalb dieser Konversation; hier kommen nur ihre gekürzten Meldungen an. Tools bei Bedarf per `ToolSearch` laden (`select:mcp__ccd_session_mgmt__list_sessions,mcp__ccd_session_mgmt__list_events,SendMessage`).
+
+1. `list_sessions {"linked": true}` → alle eigenen Subsessions (Titel, ID, Status, Branch).
+2. Je Subsession mit `list_events` den letzten Bericht lesen und prüfen, ob sie schon ein eigenes /wrap ausgeführt hat.
+   - **Hat sie** → nur übernehmen: Titel, Stand (Branch/Commit, live ja/nein), Offenes. Ihre Inhalte stehen in ihrem eigenen Tagesnotiz-Block, **nicht doppelt** eintragen.
+   - **Hat sie nicht und ist untätig** → per `SendMessage` beauftragen, jetzt /wrap auszuführen (inklusive ihrer Codex-Läufe). Wartet sie auf den Nutzer oder arbeitet sie noch → nicht stören, nur als offen melden.
+3. Meldet eine Subsession „live“ oder „gemergt“, den Stand selbst prüfen (z. B. `git log origin/main --oneline -5`), statt dem Bericht blind zu glauben.
+4. Keine Subsessions → „Subsessions: keine“.
+SUBS
+
 if [ "$MODE" = "1" ]; then
 cat <<NOTE
 
@@ -101,6 +146,8 @@ Datei: \`$NOTES/$DAILYDIR/JJJJ-MM-TT.md\` (heutiges Datum). Existiert sie, die S
 \`\`\`
 Leere Abschnitte weglassen. Keine Floskeln.
 DAY
+[ -n "$DAILY" ] && [ -n "$CODEX" ] && printf '\nCodex-Arbeit gehört in denselben Block: unter „Erledigt“ je eine Zeile mit `(Codex)` am Ende.\n'
+[ -n "$DAILY" ] && [ -n "$SUBS" ] && printf '\nSubsessions bekommen im Block dieser Session nur einen Abschnitt `### Subsessions`: je Zeile Titel → Stand → „Details im eigenen Block“ oder „kein eigenes /wrap, offen“.\n'
 else
 cat <<NONE
 
@@ -120,6 +167,8 @@ cat <<REP
 📝 Gesichert:  [was wo gespeichert wurde]
 REP
 [ -n "$TRANSP" ] && echo '🗂️ Autonom abgelegt: [alles, was ohne Rückfrage geschrieben/geändert wurde, mit Pfad; sonst "nichts"]'
+[ -n "$CODEX" ] && echo '🤝 Codex:      [Anzahl Codex-Sitzungen; je Sitzung: Auftrag → Ergebnis/Branch; sonst "nichts Neues"]'
+[ -n "$SUBS" ] && echo '🧩 Subsessions: [je Subsession: Titel → Stand, eigenes /wrap ja/nein/angestoßen; sonst "keine"]'
 cat <<REP2
 ⏳ Offen:      [was nächste Session weitermacht]
 🧠 Kontext:    [ein Satz als Einstieg für die nächste Session]
